@@ -1,5 +1,7 @@
 # カメラ翻訳 / Camera Translator
 
+**Includes offline AI (~145 MB) / オフラインAI内蔵（約145 MB）**
+
 Take a photo of Japanese text (signs, menus, letters, vertical book text) and read it in English. Works offline after the first download. Japanese UI by default, English toggle, 大きい文字 / Large text switch. Free, no ads, no login, photos never leave the device.
 
 https://gutsmcd-cmd.github.io/camera-honyaku/
