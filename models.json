@@ -1,0 +1,45 @@
+{
+ "partMB": 24,
+ "files": [
+  {
+   "repo": "Xenova/opus-mt-ja-en",
+   "rev": "1a906cfaaf7c8f4193f67f5885c082aa6dbd9d16",
+   "path": "config.json"
+  },
+  {
+   "repo": "Xenova/opus-mt-ja-en",
+   "rev": "1a906cfaaf7c8f4193f67f5885c082aa6dbd9d16",
+   "path": "generation_config.json"
+  },
+  {
+   "repo": "Xenova/opus-mt-ja-en",
+   "rev": "1a906cfaaf7c8f4193f67f5885c082aa6dbd9d16",
+   "path": "tokenizer.json"
+  },
+  {
+   "repo": "Xenova/opus-mt-ja-en",
+   "rev": "1a906cfaaf7c8f4193f67f5885c082aa6dbd9d16",
+   "path": "tokenizer_config.json"
+  },
+  {
+   "repo": "Xenova/opus-mt-ja-en",
+   "rev": "1a906cfaaf7c8f4193f67f5885c082aa6dbd9d16",
+   "path": "onnx/encoder_model_fp16.onnx"
+  },
+  {
+   "repo": "Xenova/opus-mt-ja-en",
+   "rev": "1a906cfaaf7c8f4193f67f5885c082aa6dbd9d16",
+   "path": "onnx/decoder_model_merged_fp16.onnx"
+  },
+  {
+   "repo": "tess",
+   "path": "jpn.traineddata.gz",
+   "url": "https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn/4.0.0_best_int/jpn.traineddata.gz"
+  },
+  {
+   "repo": "tess",
+   "path": "jpn_vert.traineddata.gz",
+   "url": "https://cdn.jsdelivr.net/npm/@tesseract.js-data/jpn_vert/4.0.0_best_int/jpn_vert.traineddata.gz"
+  }
+ ]
+}

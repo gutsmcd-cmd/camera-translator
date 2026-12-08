@@ -2,11 +2,19 @@ import './style.css'
 import { createWorker, PSM, type Worker as TWorker } from 'tesseract.js'
 import { dict, type Dict, type Lang } from './i18n'
 import { bigTextButton } from './bigtext'
+import { modelCard, CARD_CSS } from './modelui'
+import { cleanup, MODELS_BASE } from './modelstore'
+import { startLive, type Live } from './live'
+import { prep, sentences } from './ocrprep'
 
 let lang: Lang = (localStorage.getItem('camera-honyaku-lang') as Lang) || 'en'
 let t: Dict = dict[lang]
 let vert = localStorage.getItem('camera-honyaku-vert') === '1'
 navigator.storage?.persist?.().catch(() => {})
+document.head.append(Object.assign(document.createElement('style'), { textContent: CARD_CSS }))
+const card = modelCard(() => lang, undefined, () => void cleanup(['transformers-cache', 'camera-honyaku-runtime']))
+void cleanup(['transformers-cache'])
+let live: Live | null = null
 
 type Item = { ja: string; en: string; box: { x0: number; y0: number; x1: number; y1: number } }
 const app = document.getElementById('app')!
@@ -45,13 +53,15 @@ function render() {
   app.append(cam, pick)
   const seg = $('div', 'seg')
   for (const v of [false, true]) { const b = button(vert === v ? 'on' : '', v ? t.vert : t.horiz, () => { vert = v; localStorage.setItem('camera-honyaku-vert', v ? '1' : '0'); if (photo) void read(); else render() }); b.disabled = busy; seg.append(b) }
+  if (live) { app.append(live.el, $('p', 'small tip', t.liveTip), $('p', 'foot', t.foot)); return }
   if (!photo) {
     const home = $('div', 'home')
-    home.append(button('primary big', t.shoot, () => cam.click()), button('big', t.pickPhoto, () => pick.click()), seg, $('p', 'small', t.tip), $('p', 'note', '📶 ' + t.dlNote))
+    home.append(button('primary big', t.live, () => void goLive()), button('big', t.shoot, () => cam.click()), button('big', t.pickPhoto, () => pick.click()), seg, card.el, $('p', 'small', t.tip))
+    card.refresh()
     app.append(home, $('p', 'foot', t.foot)); return
   }
   const bar = $('div', 'ebar')
-  bar.append(button('ghost', '← ' + t.other, () => cam.click()), button('', t.pickPhoto, () => pick.click()), seg)
+  bar.append(button('ghost', '← ' + t.home, () => { photo = null; items = []; render() }), button('', t.other, () => cam.click()), button('', t.pickPhoto, () => pick.click()), seg)
   const wrap = $('div', 'stagewrap'); const box = $('div', 'cmp')
   const c = $('canvas', 'stage'); c.width = photo.width; c.height = photo.height; c.getContext('2d')!.drawImage(photo, 0, 0)
   box.append(c)
@@ -85,36 +95,63 @@ async function openPhoto(f: File) {
 
 // Tesseract splits Japanese into spaced characters; remove spaces between CJK chars.
 const CJK = '\\u3000-\\u30ff\\u3400-\\u9fff\\uff00-\\uffef'
+const jaRatio = (x: string) => (x.match(new RegExp(`[${CJK}]`, 'g'))?.length ?? 0) / Math.max(1, x.replace(/\s/g, '').length)
 const tidy = (s: string) => s.replace(new RegExp(`([${CJK}])\\s+(?=[${CJK}])`, 'g'), '$1').replace(/\s*\n\s*/g, '').replace(/\s+/g, ' ').trim()
 
 async function getOcr() {
   const want = vert ? 'jpn_vert' : 'jpn'
   if (ocr && ocrLang === want) return ocr
   if (ocr) await ocr.terminate()
+  const base = new URL('./tesseract/', document.baseURI).href
   ocr = await createWorker(want, 1, {
+    workerPath: base + 'worker.min.js', corePath: base, workerBlobURL: false, langPath: MODELS_BASE + 'tess',
     logger: (m: { status: string; progress: number }) => {
       if (m.status.includes('traineddata')) setStatus(t.dlOcr, m.progress, t.dlNote)
       else if (m.status === 'recognizing text') setStatus(t.reading, m.progress)
     },
   })
   ocrLang = want
-  await ocr.setParameters({ tessedit_pageseg_mode: vert ? PSM.SINGLE_BLOCK_VERT_TEXT : PSM.AUTO, preserve_interword_spaces: '1' })
+  // Sparse-text mode finds signs and labels that the page-layout mode skips; lines are merged back into sentences.
+  await ocr.setParameters({ tessedit_pageseg_mode: vert ? PSM.SINGLE_BLOCK_VERT_TEXT : PSM.SPARSE_TEXT, preserve_interword_spaces: '1' })
   return ocr
 }
 
-function translate(texts: string[]): Promise<string[]> {
-  if (!mt) mt = new Worker(new URL('./mt.ts', import.meta.url), { type: 'module' })
-  return new Promise((resolve, reject) => {
-    mt!.onmessage = (e) => {
-      const d = e.data
-      if (d.type === 'progress') setStatus(t.dlMt, d.total ? d.got / d.total : undefined, `${Math.round(d.got / 1048576)} / ${Math.round(d.total / 1048576)} MB · ${t.dlNote}`)
-      else if (d.type === 'working') setStatus(t.translating)
-      else if (d.type === 'step') setStatus(t.translating, d.n / d.of, `${d.n} / ${d.of}`)
-      else if (d.type === 'done') resolve(d.out)
-      else if (d.type === 'error') reject(new Error(d.msg))
-    }
-    mt!.postMessage({ id: Date.now(), texts })
-  })
+let seq = 0
+const waits = new Map<number, { resolve: (s: string[]) => void; reject: (e: Error) => void; quiet: boolean }>()
+function mtWorker() {
+  if (mt) return mt
+  mt = new Worker(new URL('./mt.ts', import.meta.url), { type: 'module' })
+  mt.onmessage = (e) => {
+    const d = e.data; const w = waits.get(d.id)
+    if (d.type === 'progress') { if (!w?.quiet) setStatus(t.dlMt, d.total ? d.got / d.total : undefined, `${Math.round(d.got / 1e6)} / ${Math.round(d.total / 1e6)} MB · ${t.dlNote}`) }
+    else if (d.type === 'working') { if (!w?.quiet) setStatus(t.translating) }
+    else if (d.type === 'step') { if (!w?.quiet) setStatus(t.translating, d.n / d.of, `${d.n} / ${d.of}`) }
+    else if (d.type === 'done' || d.type === 'ready') { w?.resolve(d.out ?? []); waits.delete(d.id) }
+    else if (d.type === 'error') { w?.reject(new Error(d.msg)); waits.delete(d.id) }
+  }
+  return mt
+}
+const memo = new Map<string, string>()
+async function translate(texts: string[], quiet = false): Promise<string[]> {
+  const need = [...new Set(texts.filter((x) => !memo.has(x)))]
+  if (need.length) {
+    const id = ++seq
+    const out = await new Promise<string[]>((resolve, reject) => { waits.set(id, { resolve, reject, quiet }); mtWorker().postMessage({ id, texts: need }) })
+    need.forEach((x, i) => memo.set(x, out[i] ?? ''))
+    if (memo.size > 500) memo.delete(memo.keys().next().value as string)
+  }
+  return texts.map((x) => memo.get(x) ?? '')
+}
+
+async function goLive() {
+  if (!(await card.ready())) { try { await card.get() } catch { return } }
+  try {
+    live = await startLive({
+      t: () => t, vertical: () => vert, ocr: getOcr, tidy, isJa: (s) => jaRatio(s) >= 0.5, translate: (x) => translate(x, true),
+      onClose: () => { live = null; render() },
+    })
+  } catch (e) { console.error(e); toast(t.camFail); live = null }
+  render()
 }
 
 let again = false
@@ -123,14 +160,10 @@ async function read() {
   if (busy) { again = true; return }
   busy = true; items = []; msg = ''; render(); setStatus(t.reading)
   try {
+    if (!(await card.ready())) { setStatus(null); await card.get() }
     const w = await getOcr(); setStatus(t.reading)
-    const r = await w.recognize(photo, {}, { blocks: true })
-    const paras = (r.data.blocks ?? []).flatMap((b) => b.paragraphs)
-    const jaRatio = (t: string) => (t.match(new RegExp(`[${CJK}]`, 'g'))?.length ?? 0) / Math.max(1, t.replace(/\s/g, '').length)
-    items = paras
-      .filter((p) => p.confidence >= 55 && jaRatio(p.text) >= 0.5)
-      .map((p) => ({ ja: tidy(p.text), en: '', box: p.bbox }))
-      .filter((p) => (p.ja.match(new RegExp(`[${CJK}A-Za-z0-9]`, 'g')) ?? []).length >= 2)
+    const r = await w.recognize(prep(photo), {}, { blocks: true })
+    items = sentences(r.data.blocks as never, (x) => jaRatio(x) >= 0.5, tidy, 45)
     if (!items.length) { msg = t.none } else {
       render(); setStatus(t.translating)
       const out = await translate(items.map((x) => x.ja))

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdirSync, copyFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -20,19 +20,40 @@ function assertManifestId(): Plugin {
   }
 }
 
+// Copy the Tesseract worker + LSTM wasm cores from node_modules into public/tesseract at build time
+// (not committed). Same-origin worker => it is controlled by the service worker and cached for offline.
+function copyTesseract(): Plugin {
+  return {
+    name: 'copy-tesseract',
+    buildStart() {
+      const out = resolve('public/tesseract')
+      mkdirSync(out, { recursive: true })
+      copyFileSync(resolve('node_modules/tesseract.js/dist/worker.min.js'), resolve(out, 'worker.min.js'))
+      const coreDirs = ['node_modules/tesseract.js/node_modules/tesseract.js-core', 'node_modules/tesseract.js-core']
+      let core = ''
+      for (const d of coreDirs) {
+        try { readdirSync(resolve(d)); core = resolve(d); break } catch { /* next */ }
+      }
+      if (!core) throw new Error('tesseract.js-core not found')
+      for (const f of readdirSync(core)) if (/-lstm\.wasm\.js$/.test(f)) copyFileSync(resolve(core, f), resolve(out, f))
+    },
+  }
+}
+
 export default defineConfig({
   base: './',
   build: { chunkSizeWarningLimit: 2000 },
   worker: { format: 'es' },
   plugins: [
+    copyTesseract(),
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icons/icon-32.png', 'icons/icon-180.png'],
       manifest: {
         id: MANIFEST_ID,
-        name: 'Camera Translator',
-        short_name: 'Camera Translator',
-        description: 'Take a photo of Japanese text and read it in English, offline.',
+        name: "Camera Translator",
+        short_name: "Camera Translator",
+        description: "Point your camera at Japanese text and read it in English, live and offline. 日本語の文字にカメラを向けて、英語で読む。ライブ・オフライン。",
         lang: 'en',
         dir: 'ltr',
         start_url: './',
@@ -49,11 +70,18 @@ export default defineConfig({
         ],
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,woff2}'],
-        maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
+        globPatterns: ['**/*.{js,mjs,css,html,svg,png,webmanifest,woff2,wasm}'],
+        globIgnores: ['models/**', 'assets/*.wasm'],
+        maximumFileSizeToCacheInBytes: 40 * 1024 * 1024,
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
         runtimeCaching: [
+          {
+            // Tesseract language data lives in the model store cache (downloaded with the AI); serve it from there offline.
+            urlPattern: ({ url }) => url.pathname.includes('/models/tess/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'ai-models-v2', cacheableResponse: { statuses: [200] } },
+          },
           {
             // ONNX runtime wasm (jsDelivr). Tesseract (jsDelivr) + Opus-MT (Hugging Face) cache themselves; this keeps the runtimes offline.
             // Downloaded once on first erase, then served from cache so it works offline.
