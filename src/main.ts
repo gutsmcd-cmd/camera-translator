@@ -3,7 +3,7 @@ import { createWorker, PSM, type Worker as TWorker } from 'tesseract.js'
 import { dict, type Dict, type Lang } from './i18n'
 import { bigTextButton } from './bigtext'
 
-let lang: Lang = (localStorage.getItem('camera-honyaku-lang') as Lang) || 'ja'
+let lang: Lang = (localStorage.getItem('camera-honyaku-lang') as Lang) || 'en'
 let t: Dict = dict[lang]
 let vert = localStorage.getItem('camera-honyaku-vert') === '1'
 navigator.storage?.persist?.().catch(() => {})
