@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
 
-const MANIFEST_ID = '/camera-honyaku/'
+const MANIFEST_ID = '/camera-translator/'
 
 function assertManifestId(): Plugin {
   return {

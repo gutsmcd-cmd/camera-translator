@@ -4,7 +4,7 @@
 
 Take a photo of Japanese text (signs, menus, letters, vertical book text) and read it in English. Works offline after the first download. Japanese UI by default, English toggle, 大きい文字 / Large text switch. Free, no ads, no login, photos never leave the device.
 
-https://gutsmcd-cmd.github.io/camera-honyaku/
+https://gutsmcd-cmd.github.io/camera-translator/
 
 ## How it works
 - OCR: [Tesseract.js](https://github.com/naptha/tesseract.js) with `jpn` / `jpn_vert` traineddata (best_int, 2 MB each).
